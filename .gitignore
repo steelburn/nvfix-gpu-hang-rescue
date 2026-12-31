@@ -1,0 +1,25 @@
+# Build output (the exe is published as a GitHub Release asset instead)
+rust/nvfix-tray/target/
+bin/
+
+# Local ADO Code session state (checkpoints, todos, metrics) — not part of the project
+.ado-code/
+
+# The local, machine-specific investigation report (the public, sanitized version is docs/case-study.md)
+GPU-HANG-INVESTIGATION.md
+
+# local experiment, superseded: its job was to move tray icons to a second monitor, which Windows 11
+# secondary taskbars cannot do at all (no notification area). Kept locally, not published.
+fix/set-taskbar-all-displays.ps1
+
+# Runtime evidence: machine-specific. Hostnames, event logs, live dumps, device paths.
+# Never commit these — they are what you collect to diagnose *your* machine.
+diag/hang-captures/
+diag/out-*.txt
+diag/out-*.bmp
+diag/*.log
+
+# Editors / tooling
+.vs/
+*.user
+*.pdb
