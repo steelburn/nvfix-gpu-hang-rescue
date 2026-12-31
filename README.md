@@ -32,7 +32,7 @@ to read, because nothing crashed. That is what this repo is about.
 
 | Piece | What it does |
 |---|---|
-| **`bin\nvfix-tray.exe`** (Rust, Win32, ~340 KB, no runtime deps) | Tray icon + a **glass rescue panel placed on the display that is NOT driven by the wedged GPU**, with a live status chip and one **Restart GPU** button |
+| **`bin\nvfix-tray.exe`** (Rust, Win32, ~346 KB, no runtime deps) | Tray icon + a **glass rescue panel placed on the display that is NOT driven by the wedged GPU**, with a live status chip and one **Restart GPU** button |
 | `fix\restart-gpu.ps1` | The reset ladder: `pnputil /restart-device` → disable/enable → restart the display service → verify. **Classifies the failure first** and refuses to run the wrong step |
 | `fix\install-rescue-shortcut.ps1` | Registers **`NVFix-RestartGPU`** as a SYSTEM scheduled task + a desktop shortcut on **`Ctrl+Alt+Shift+G`** — so recovery needs **no UAC prompt** (the secure desktop would render on the dead screen) |
 | `fix\apply-safe-fixes.ps1` | Phase 0: PCIe **ASPM → Off** and **Fast Startup → off**. Reversible (`-Revert`) |
@@ -167,7 +167,7 @@ powershell -ExecutionPolicy Bypass -File ..\..\diag\rust-build.ps1   # build + d
 ```
 
 Single process, `#![windows_subsystem = "windows"]`, per-monitor-v2 DPI via an embedded manifest,
-`opt-level = "s"` + LTO → ~340 KB, ~20 MB resident, ~0.4 % of one core idle.
+`opt-level = "s"` + LTO → ~346 KB, ~20 MB resident, ~0.4 % of one core idle.
 
 ## Compatibility and honest limits
 
