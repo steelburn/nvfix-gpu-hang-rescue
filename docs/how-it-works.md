@@ -8,7 +8,8 @@ somewhere else, and it must not need a UAC prompt.**
 
 ```
 nvfix-tray.exe
-├── tray icon            (Shell_NotifyIconW; re-added on TaskbarCreated / Explorer restart)
+├── tray icon            (Shell_NotifyIconW; blue bolt = answering, amber = wedged;
+│                         re-added on TaskbarCreated / Explorer restart)
 ├── rescue panel         (topmost, toolwindow, on the non-NVIDIA monitor)
 │    └── probe thread    (nvidia-smi with a timeout)
 └── menu → "Restart GPU" ─┐
@@ -54,6 +55,27 @@ message means *healthy but power-gated*:
 
 `LinkLost` wins over `PowerGated` when both strings appear — which they did in the real capture of
 2026-12-31, so precedence matters.
+
+### The tray icon follows the probe
+
+The notification area has no room for a badge, so the icon itself carries the state: the bolt is
+**blue** while the driver answers and turns the panel's **amber** (`#F5C24B`) when a probe returns
+`Timeout` or `LinkLost`. `PowerGated` and `Error` stay blue — an idle dGPU is healthy, and a probe
+that could not run is not a diagnosis.
+
+The swap is a `NIM_MODIFY` on the existing slot, so the icon keeps its place in the notification
+area (and keeps its promoted spot outside the Win11 overflow), and it happens only on the
+transition — one comparison per 5 s tick, nothing sent to the shell otherwise. The 5 s probe is
+what drives it, so the icon states the current answer whether or not the panel is open.
+
+The tooltip swaps with it, since colour alone is not readable for everyone and a hover should
+answer the obvious question: `NVFix - click for GPU reset` while the card answers,
+`NVFix - GPU wedged! Click to reset` in the amber state. Both keep the leading `NVFix` that
+`diag/tray-visibility-probe.ps1` matches on.
+
+`NVFIX_ICON_WEDGED=1` forces the amber icon at startup — a real wedge cannot be scheduled, so that
+is how the state gets eyeballed on a healthy box. A failed swap is logged as
+`tray icon: … - NIM_MODIFY FAILED` rather than silently leaving the old colour up.
 
 ## The reset path, and why it avoids UAC
 
@@ -113,7 +135,7 @@ Console modes attach to the parent console, so the binary is testable without a 
 
 | Flag | Purpose |
 |---|---|
-| `--selftest` | monitors mapped, rescue monitor, menu item count, icon handle, task state, DPI source |
+| `--selftest` | monitors mapped, rescue monitor, menu item count, both icon variants (blue + amber) with their handles and preview PNGs (16/20/24/32 px), task state, DPI source |
 | `--status` | one-shot health report (name / driver / temp / util / VRAM / device status) |
 | `--guardtest` | evaluate the single-GPU guard on synthetic topologies |
 | `--classify "<text>"` | run the `nvidia-smi` text through the classifier |
@@ -122,6 +144,7 @@ Console modes attach to the parent console, so the binary is testable without a 
 | `--paths` | `QueryDisplayConfig`: signal mode, rotation, desktop mode, target modes per display |
 | `--dpitest` | report the same monitor across DPI awareness contexts |
 
-Environment: `NVFIX_NO_GLASS=1` (opaque card), `NVFIX_PANEL_ANYWAY=1` (bypass the single-GPU guard).
+Environment: `NVFIX_NO_GLASS=1` (opaque card), `NVFIX_PANEL_ANYWAY=1` (bypass the single-GPU guard),
+`NVFIX_ICON_WEDGED=1` (force the amber tray icon).
 
 State: log at `C:\ProgramData\nvfix\restart-gpu.log`; autostart is `HKCU\...\Run\NVFix-Tray`.

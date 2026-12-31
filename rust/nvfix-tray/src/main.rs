@@ -8,6 +8,7 @@
 
 mod app;
 mod gpu;
+mod icon;
 mod mon;
 mod reg;
 mod tray;
@@ -350,8 +351,20 @@ fn selftest() -> i32 {
             }
             Err(e) => p(format!("tray menu: FAILED {e}")),
         }
-        let icon = tray::load_icon();
-        p(format!("icon handle: {:#x}", icon.0 as usize));
+        let size = icon::tray_size();
+        for v in [icon::Variant::Normal, icon::Variant::Wedged] {
+            let hicon = tray::load_icon(v);
+            p(format!("icon {v:?}: handle {:#x} ({}px), tooltip {:?}", hicon.0 as usize, size, tray::tip(v)));
+            let stem = match v {
+                icon::Variant::Normal => "tray-icon",
+                icon::Variant::Wedged => "tray-icon-wedged",
+            };
+            for s in [16, 20, 24, 32] {
+                let path = util::log_dir().join(format!("{stem}-{s}.png"));
+                let ok = icon::save_png(s, v, &path);
+                p(format!("icon preview {s}x{s}: {} ({})", ok, path.display()));
+            }
+        }
     }
 
     let _ = std::fs::write(util::log_dir().join("selftest.txt"), &out);

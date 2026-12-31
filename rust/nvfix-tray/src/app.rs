@@ -18,7 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, ODS_DISABLED, ODS_SELECTED, WM_MOUSELEAVE};
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 
-use crate::{gpu, mon, reg, tray, ui, util};
+use crate::{gpu, icon, mon, reg, tray, ui, util};
 
 pub const WM_APP_TRAY: u32 = WM_APP + 1;
 pub const WM_APP_STATUS: u32 = WM_APP + 2;
@@ -48,6 +48,9 @@ pub struct Shared {
     pub busy: Option<String>,
     pub rescue_monitor: String,
     pub panel_shown: bool,
+    /// The icon the notification area is currently showing, so the 5 s probe only touches the
+    /// shell when the answer actually changes.
+    pub icon: icon::Variant,
 }
 
 pub static SHARED: Mutex<Shared> = Mutex::new(Shared {
@@ -60,6 +63,7 @@ pub static SHARED: Mutex<Shared> = Mutex::new(Shared {
     busy: None,
     rescue_monitor: String::new(),
     panel_shown: false,
+    icon: icon::Variant::Normal,
 });
 
 thread_local! {
@@ -193,6 +197,44 @@ unsafe fn make_fonts(dpi: u32) {
 }
 
 // --- background work ------------------------------------------------------------------
+
+/// The icon the current probe result calls for. Timeout is the hang itself (the driver stopped
+/// answering); LinkLost is the card leaving the bus - both are "GPU wedged". `PowerGated` is a
+/// healthy idle dGPU and `Error` means the probe could not tell, so neither earns the amber.
+fn want_icon() -> icon::Variant {
+    // `NVFIX_ICON_WEDGED=1` forces the amber icon - healthy-time testing only, the same idea as
+    // NVFIX_PANEL_ANYWAY: a real wedge is not something you can schedule.
+    if std::env::var("NVFIX_ICON_WEDGED").map(|v| v == "1").unwrap_or(false) {
+        return icon::Variant::Wedged;
+    }
+    let s = SHARED.lock().unwrap();
+    match s.kind {
+        gpu::Kind::Timeout | gpu::Kind::LinkLost => icon::Variant::Wedged,
+        _ => icon::Variant::Normal,
+    }
+}
+
+/// Repaint the tray icon if the probe flipped the state. Runs on every probe result, so it
+/// costs one comparison per 5 s tick and a NIM_MODIFY only on the transition.
+fn sync_icon(hwnd: HWND) {
+    let want = want_icon();
+    {
+        let mut s = SHARED.lock().unwrap();
+        if s.icon == want {
+            return;
+        }
+        s.icon = want;
+    }
+    let ok = tray::set_icon(hwnd, want);
+    let what = match want {
+        icon::Variant::Wedged => "amber (GPU wedged)",
+        icon::Variant::Normal => "blue (GPU answering)",
+    };
+    util::log(&format!(
+        "tray icon: {what}{}",
+        if ok { "" } else { " - NIM_MODIFY FAILED" }
+    ));
+}
 
 fn spawn_probe(hwnd: HWND) {
     {
@@ -646,7 +688,7 @@ pub unsafe extern "system" fn wndproc(
             hook_hover(close, 2);
             layout(hwnd);
             let _ = SetTimer(hwnd, TIMER_PROBE, 5000, None);
-            let added = tray::add_icon(hwnd);
+            let added = tray::add_icon(hwnd, want_icon());
             util::log(&format!("tray icon added={added}"));
             spawn_probe(hwnd);
             LRESULT(0)
@@ -668,6 +710,9 @@ pub unsafe extern "system" fn wndproc(
                     let _ = SetWindowTextW(btn, w!("Restart GPU"));
                 }
             }
+            // The probe just landed: the icon is what the taskbar shows while the panel is
+            // hidden, so it has to reflect the new answer.
+            sync_icon(hwnd);
             let _ = InvalidateRect(hwnd, None, true);
             LRESULT(0)
         }
@@ -730,7 +775,7 @@ pub unsafe extern "system" fn wndproc(
             // Explorer restart: the icon has to be re-added.
             let taskbar_created = GETMSG_TASKBAR_CREATED.with(|c| c.get());
             if taskbar_created != 0 && msg == taskbar_created {
-                tray::add_icon(hwnd);
+                tray::add_icon(hwnd, want_icon());
                 layout(hwnd);
                 return LRESULT(0);
             }
@@ -811,7 +856,7 @@ pub unsafe fn run(show_panel: bool, tray_only_no_icon: bool) -> i32 {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     }
     if !tray_only_no_icon {
-        tray::add_icon(hwnd);
+        tray::add_icon(hwnd, want_icon());
     }
     util::log(&format!("started pid={} panel={show_panel}", std::process::id()));
 
