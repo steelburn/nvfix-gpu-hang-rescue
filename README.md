@@ -182,6 +182,11 @@ cargo build --release        # → target\release\nvfix-tray.exe
 powershell -ExecutionPolicy Bypass -File ..\..\diag\rust-build.ps1   # build + deploy to bin\ + selftest
 ```
 
+`build.rs` also generates the exe's **VERSIONINFO** resource from that same version — Explorer's Details
+tab, sigcheck and crash reports read it (v1.2.0 and earlier shipped with none, so only `--version` knew
+the build). It needs the Windows SDK's `rc.exe` (found by search, or set `RC=`); no extra crate, the
+offline build stays offline. The manifest's `assemblyIdentity` version is patched to match at build time.
+
 When releasing: bump `version` in `rust\nvfix-tray\Cargo.toml` **in the same commit as the tag** —
 `--version` and `--selftest` read it, so a binary that still says `0.1.0` cannot be tied to its tag. Then
 `diag\release-check.ps1 -Release` proves tag == `Cargo.toml` == `bin\` exe == published asset digest.

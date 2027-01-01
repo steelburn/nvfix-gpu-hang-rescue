@@ -1,7 +1,9 @@
 # Version guard: the git tag, Cargo.toml, the built exe and (with -Release) the published asset must
 # all report the same version. Written after v1.2.0 nearly shipped with Cargo.toml still at 0.1.0 -
 # every release before it self-identified as `nvfix-tray 0.1.0` in --version / --selftest, so a hang
-# report could not tell you which build produced it. Read-only: runs the exe with --version only.
+# report could not tell you which build produced it. Also checks the VERSIONINFO resource that
+# build.rs generates from Cargo.toml (Explorer's Details tab reads it, not --version).
+# Read-only: runs the exe with --version only.
 # An untagged HEAD is fine (docs commits follow a release); a *tagged* HEAD must agree with Cargo.toml.
 param([switch]$Release)
 
@@ -39,8 +41,26 @@ try {
 
     Row 'Cargo.toml version' $toml ($toml -match '^\d+\.\d+\.\d+$')
     Row 'HEAD tag' $(if ($headTag) { $headTag } else { '(untagged)' }) ($headTag -eq '' -or $headTag -eq "v$toml")
-    Row 'latest tag' "v$lastTag" ($lastTag -eq $toml)
+    # A version ahead of the newest tag is normal between "bump + implement" and the tag itself
+    # (that is how v1.2.1 is prepared), so it reports pending instead of MISMATCH.
+    $ahead = $false
+    if ($lastTag -and $lastTag -ne $toml) {
+        $pa = $toml -split '\.'; $pb = $lastTag -split '\.'
+        for ($i = 0; $i -lt 3; $i++) {
+            $x = [int]$pa[$i]; $y = [int]$pb[$i]
+            if ($x -ne $y) { $ahead = $x -gt $y; break }
+        }
+    }
+    if ($lastTag -eq $toml) { Row 'latest tag' "v$lastTag" $true }
+    elseif ($ahead) { Row 'latest tag' "v$lastTag -> v$toml pending" $true }
+    else { Row 'latest tag' "v$lastTag" $false }
     Row 'bin exe --version' $binVer ($binVer -eq $toml)
+
+    # The VERSIONINFO resource (Explorer Details / crash reports) is generated from Cargo.toml by
+    # build.rs; until v1.2.1 the exe carried none, so these rows read (none).
+    $vi = (Get-Item -LiteralPath $bin).VersionInfo
+    Row 'exe FileVersion' $(if ($vi.FileVersion) { $vi.FileVersion } else { '(none)' }) ($vi.FileVersion -eq $toml)
+    Row 'exe ProductVersion' $(if ($vi.ProductVersion) { $vi.ProductVersion } else { '(none)' }) ($vi.ProductVersion -eq $toml)
     Row 'target\release == bin' $(if ($relHash) { $relHash.Substring(0, 12) } else { '(missing)' }) ($relHash -and $relHash -eq $binHash)
 
     if ($Release) {
@@ -52,5 +72,6 @@ try {
     }
 
     if ($fail) { "FAILED: $fail check(s) - bump Cargo.toml (and the tag) before releasing"; exit 1 }
-    "release version chain OK: $toml"
+    if ($ahead) { "release version chain OK: $toml (not tagged yet; newest tag v$lastTag - tag + release when ready)" }
+    else { "release version chain OK: $toml" }
 } finally { Pop-Location }

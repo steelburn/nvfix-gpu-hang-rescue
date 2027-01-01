@@ -41,7 +41,7 @@ Run `on-hang-capture.ps1` **during** a hang, `posthang-sweep.ps1` after it.
 | Script | Checks |
 |---|---|
 | `rust-panel-probe.ps1` | panel window geometry, topmost, which monitor `MonitorFromWindow` names |
-| `release-check.ps1` | the release version chain: `Cargo.toml` version == HEAD/latest tag == `bin\nvfix-tray.exe --version` == `target\release` hash, and with `-Release` the published GitHub asset digest |
+| `release-check.ps1` | the release version chain: `Cargo.toml` version == HEAD/latest tag == `bin\nvfix-tray.exe --version` == the exe's VERSIONINFO `FileVersion`/`ProductVersion` == `target\release` hash, and with `-Release` the published GitHub asset digest. A version ahead of the newest tag reports `pending`, not a mismatch |
 | `rust-window-list.ps1` | enumerate windows / panel visibility (used to confirm the panel is on the iGPU display) |
 | `rust-click-reset.ps1` | real `BM_CLICK` on the shipped exe → verify the reset actually happened + VRAM released |
 | `check-panel-paint.ps1` | glass paint: corner arc distinct colours (antialiasing), gradient, sheen, ink, accent |

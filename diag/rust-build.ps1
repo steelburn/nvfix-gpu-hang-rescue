@@ -9,8 +9,10 @@ try {
     $exe = Join-Path $root 'rust\nvfix-tray\target\release\nvfix-tray.exe'
     $size = (Get-Item $exe).Length
     "built: $exe ($size bytes)"
-    & $exe $Mode
-    "exit code: $LASTEXITCODE"
+    # GUI-subsystem exe: `& $exe` returns at once, so the report read below could show the
+    # *previous* run's version (it did: 1.2.0 while the build was 1.2.1). -Wait blocks.
+    $p = Start-Process -FilePath $exe -ArgumentList $Mode -Wait -PassThru -NoNewWindow
+    "exit code: $($p.ExitCode)"
     # The exe attaches to the parent console, so its stdout can bypass PowerShell's
     # pipeline; it also writes the report to a file - prefer that.
     $rep = Join-Path $env:LOCALAPPDATA 'nvfix\selftest.txt'
