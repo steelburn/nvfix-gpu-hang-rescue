@@ -25,11 +25,16 @@
 
     2027-01-01 10:58, -ForceOffBus, THIS BOX: CONFIRMED in-place recovery, no reboot. Node removed
     (nvidia-smi exit=9, RTX row gone from the Display class) -> S3 10:58:49, wake 11:01:32 ->
-    nvidia-smi answered at the first 5 s poll -> link retrained gen5 x8 of a x16-capable slot,
+    nvidia-smi answered at the first 5 s poll -> link retrained gen5 x8,
     39.6 C / 11.5 W, both panels back on the card. Log:
     diag\hang-captures\sleep-repost-2027-01-01_105821.txt
-    What the wake does NOT restore: your refresh rate (the primary came back 3840x2160 @30Hz) and,
-    apparently, the full link width. A cold power cycle has still never been needed on this machine.
+    x8 is NOT a degraded re-train: a healthy baseline taken 7 min after the recovery
+    (diag\hang-captures\baseline-2027-01-01_110854 - nvidia-smi 5,5,8,16 and the Windows PCI
+    properties width=8/16 gen=5/5) reads x8 as well, and the 12/31 healthy reset-ladder test had
+    already seen Gen5 x8 / Gen2 x8 at idle. The 5060 Ti is a x8 board; 16 is only the capability
+    register's max. Full width never trains on this box, so a hang cannot cost you half the link.
+    What the wake does NOT restore: your refresh rate (the primary came back 3840x2160 @30Hz).
+    A cold power cycle has still never been needed on this machine.
 #>
 param([switch]$NoSleep, [switch]$ForceOffBus)
 
@@ -159,7 +164,9 @@ if ($LASTEXITCODE -eq 0) {
     Say '  RECOVERED by the S3 re-post - no reboot needed.'
     Say '  verify the link actually retrained:'
     Say '    nvidia-smi --query-gpu=pcie.link.gen.current,pcie.link.width.current --format=csv'
-    Say '  01/01 came back gen5 x8 of a x16-capable slot (x8 before the hang is unmeasured).'
+    Say '  01/01 came back gen5 x8 - the healthy baseline taken right after is also gen5 x8 of a'
+    Say '  reported max 16 (Windows DEVPKEY_PciDevice_CurrentLinkWidth agrees), so x8 is this card''s'
+    Say '  normal width, not a degraded re-train.'
     Say '  the resume restores the display PATH, not your refresh rate: 01/01 came back 3840x2160 @30Hz.'
 } else {
     Say ("  NOT recovered :: {0}" -f ($final -replace '\s+', ' ').Trim())

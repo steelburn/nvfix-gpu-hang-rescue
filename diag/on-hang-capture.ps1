@@ -13,7 +13,12 @@
       * device problem code   - CM_PROB_FAILED_POST_START / 43 / 10, or still 0.
       * dwm/explorer          - Responding? (was the compositor blocked too)
       * powercfg /requests    - what held the GPU awake.
-    Everything lands in diag\hang-<timestamp>\ with a summary.txt.
+    Everything lands in diag\hang-captures\hang-<timestamp>\ with a summary.txt.
+    Use -Label baseline (on a HEALTHY card) to file the same capture as
+    baseline-<timestamp> instead and to get the PCIe link width/gen a working card
+    trains at. The width fields are why that baseline matters: a re-posted card came
+    back at gen5 x8 on 2027-01-01, and only a healthy baseline says whether x8 is this
+    card's normal width or the residue of the hang.
 
 .EXAMPLE
     .\on-hang-capture.ps1
@@ -21,6 +26,8 @@
 [CmdletBinding()]
 param(
     [string]$OutRoot,
+    # 'baseline' on a healthy card; omit while hung (default files it as hang-<stamp>).
+    [string]$Label,
     [int]$CommandTimeoutSeconds = 12
 )
 
@@ -31,7 +38,8 @@ if (-not $OutRoot) { $OutRoot = Join-Path $here 'hang-captures' }
 
 $ErrorActionPreference = 'Continue'
 $stamp = Get-Date -Format 'yyyy-MM-dd_HHmmss'
-$out   = Join-Path $OutRoot "hang-$stamp"
+$tag   = if ($Label) { $Label } else { 'hang' }
+$out   = Join-Path $OutRoot "$tag-$stamp"
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 $summary = New-Object System.Collections.Generic.List[string]
 function Note($s) { $summary.Add($s); Write-Host $s }
@@ -62,7 +70,8 @@ function Invoke-WithTimeout {
     return [pscustomobject]@{ Timeout = $false; Output = $r.Output; Code = $r.Code }
 }
 
-Note "=== RTX hang capture: $stamp ==="
+$title = if ($Label) { "RTX $Label capture" } else { 'RTX hang capture' }
+Note "=== ${title}: $stamp ==="
 # boot= printed the capture time (Get-Date) - always equal to 'now', never the real
 # boot. That is exactly the value you read to prove "this hang was/was not a reboot".
 $bootTime = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).LastBootUpTime
@@ -78,6 +87,20 @@ if ($smi) {
     # baseline this incident lacked.
     $r = Invoke-WithTimeout -Exe $smi.Source -ArgList @('--query-gpu=name,pstate,driver_version,temperature.gpu,power.draw,power.limit,utilization.gpu,memory.used,memory.total,pcie.link.gen.current,pcie.link.gen.max,pcie.link.width.current,pcie.link.width.max','--format=csv,noheader')
     Save 'nvidia-smi.txt' $r.Output
+
+    # The same link numbers from Windows, independent of the driver. On 2027-01-01 both agreed
+    # exactly (nvidia-smi 8/16, gen 5/5 <-> DEVPKEY_PciDevice_CurrentLinkWidth/MaxLinkWidth), so a
+    # capture that shows a re-posted card at x8 can be checked against a second source.
+    $nd = Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match 'NVIDIA' } | Select-Object -First 1
+    if ($nd) {
+        $kv = @{}
+        foreach ($p in (Get-PnpDeviceProperty -InstanceId $nd.InstanceId -ErrorAction SilentlyContinue)) {
+            if ($p.KeyName -match 'PciDevice_(Current|Max)Link(Width|Speed)') { $kv[$p.KeyName] = $p.Data }
+        }
+        $wl = 'width={0}/{1} gen={2}/{3}' -f $kv['DEVPKEY_PciDevice_CurrentLinkWidth'], $kv['DEVPKEY_PciDevice_MaxLinkWidth'], $kv['DEVPKEY_PciDevice_CurrentLinkSpeed'], $kv['DEVPKEY_PciDevice_MaxLinkSpeed']
+        Save 'pci-link-windows.txt' ("Windows PCI properties ({0}): {1}" -f $nd.FriendlyName, $wl)
+        Note ("pci link (Windows): {0}   <- independent of nvidia-smi" -f $wl)
+    }
     Note ("nvidia-smi: " + $(if ($r.Timeout) { '*** TIMED OUT - GPU wedged in kernel mode ***' } else { "answered (exit $($r.Code))" }))
     if (-not $r.Timeout) { Note ("  " + ($r.Output -split "`r?`n" | Where-Object { $_ } | Select-Object -Last 1)) }
 
@@ -166,4 +189,8 @@ foreach ($m in $mon) { Note ("display path: {0}  <-  {1}" -f $m.Monitor, $m.OnAd
 Save 'summary.txt' ($summary -join "`r`n")
 Write-Host ''
 Write-Host "captured -> $out" -ForegroundColor Cyan
-Write-Host 'Now run fix\restart-gpu.ps1 (or Ctrl+Alt+Shift+G). Do not reboot before the dump is copied off.' -ForegroundColor Yellow
+if ($Label) {
+    Write-Host "$Label capture - the PCIe link width/gen in nvidia-smi.txt is the baseline to compare a post-hang width against." -ForegroundColor Yellow
+} else {
+    Write-Host 'Now run fix\restart-gpu.ps1 (or Ctrl+Alt+Shift+G). Do not reboot before the dump is copied off.' -ForegroundColor Yellow
+}
