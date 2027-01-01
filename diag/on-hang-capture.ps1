@@ -72,7 +72,11 @@ Note ''
 # ---------------------------------------------------------------- 1. the card
 $smi = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
 if ($smi) {
-    $r = Invoke-WithTimeout -Exe $smi.Source -ArgList @('--query-gpu=name,pstate,driver_version,temperature.gpu,power.draw,power.limit,utilization.gpu,memory.used,memory.total,pcie.link.gen.current','--format=csv,noheader')
+    # 2027-01-01: a link-lost card comes back from an S3 re-post at gen5 x8 of a x16 slot, and no
+    # capture had recorded the width, so 'is x8 the pre-hang training or a degraded re-train?' could
+    # not be answered. Record gen AND width (current + max) every time; a healthy run gives the
+    # baseline this incident lacked.
+    $r = Invoke-WithTimeout -Exe $smi.Source -ArgList @('--query-gpu=name,pstate,driver_version,temperature.gpu,power.draw,power.limit,utilization.gpu,memory.used,memory.total,pcie.link.gen.current,pcie.link.gen.max,pcie.link.width.current,pcie.link.width.max','--format=csv,noheader')
     Save 'nvidia-smi.txt' $r.Output
     Note ("nvidia-smi: " + $(if ($r.Timeout) { '*** TIMED OUT - GPU wedged in kernel mode ***' } else { "answered (exit $($r.Code))" }))
     if (-not $r.Timeout) { Note ("  " + ($r.Output -split "`r?`n" | Where-Object { $_ } | Select-Object -Last 1)) }

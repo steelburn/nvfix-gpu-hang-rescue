@@ -4,12 +4,13 @@ Windows toolkit for the failure where **the NVIDIA display goes black, the card 
 forum answer says "just reboot"** — even though the rest of the machine is still alive on another display.
 
 Built and field-tested on an **RTX 5060 Ti** (Z890 / Core Ultra, iGPU + dGPU) that hung 8+ times over four
-months, then recovered **in place, with no reboot**, the first time it was caught with the tooling installed.
+months — recovered **in place, with no reboot**, and both times from a full `GPU is lost` link-down.
 
-> **In a hang right now?** Run `diag\on-hang-capture.ps1` first, then `diag\sleep-repost.ps1`
-> (sleep → resume). That recovered one caught incident and **did nothing** on the next one — the wake only
-> re-enumerates a card that is already off the bus, so if the PnP node still reads `Status=OK`, add
-> `-ForceOffBus` (elevated) or go to the cold power cycle. Details: [Recovery order](#recovery-order).
+> **In a hang right now?** Run `diag\on-hang-capture.ps1` first, then **`diag\sleep-repost.ps1 -ForceOffBus`**
+> (elevated). A bare sleep → resume only re-posts a card that is *already* off the bus, so the script strips
+> the PnP node first. That combination recovered the 2027-01-01 hang in place — `GPU is lost` → S3 → resume
+> → link retrained at gen5 **×8**, both panels back, **no reboot**. Details:
+> [Recovery order](#recovery-order).
 
 ---
 
@@ -92,7 +93,7 @@ while the device silently de-enumerates (`OK` → gone → `CM_PROB_PHANTOM`).
 | Class | Signature | Correct action | Does the ladder work? |
 |---|---|---|---|
 | **Watchdog timeout** | `0x141` / `0x193` / `0x1a8` live dump; `nvidia-smi` may still answer | Panel → **Restart GPU** (`pnputil /restart-device`) | **Yes** |
-| **Link lost** | `nvidia-smi`: `GPU is lost` (9 times out of 9, device still read *`Status=OK`* — PnP lies) | **`diag\sleep-repost.ps1`** → sleep → resume. The wake only re-posts a card that is `CM_PROB_PHANTOM` **before** the sleep: with the node still `Status=OK` add **`-ForceOffBus`** (elevated), else cold power cycle | **No — skip it.** Exit code 3 + a pointer to sleep-repost |
+| **Link lost** | `nvidia-smi`: `GPU is lost` (9 times out of 9, device still read *`Status=OK`* — PnP lies) | **`diag\sleep-repost.ps1 -ForceOffBus`** (elevated) → strips the PnP node, sleeps, resumes. The wake only re-posts a card that is off the bus **before** the sleep, and while the node still reads `Status=OK` the bare sleep is a measured no-op — **confirmed in place 2027-01-01**: `GPU is lost` → S3 → resume → link retrained gen5 ×8, both panels back, no reboot. Still down after that → cold power cycle | **No — skip it.** Exit code 3 + a pointer to sleep-repost |
 | **Power-gated** (Optimus / D3cold) | `nvidia-smi`: `No devices were found`, but the PnP node is **present and started** | Wait, then retry; the guard lets the ladder proceed | Yes |
 
 Decision tree:
@@ -102,8 +103,9 @@ Screen on the NVIDIA card is dead / frozen
         │
         ├─ nvidia-smi answers ........................ reset ladder (panel or hotkey)
         ├─ nvidia-smi times out ...................... reset ladder; timeout = wedged chip
-        ├─ "GPU is lost" ............................. sleep → resume  (diag\sleep-repost.ps1)
-        │        └─ node still Status=OK, card still down .... -ForceOffBus (elevated), sleep again; else power-cycle
+        ├─ "GPU is lost" ............................. sleep → resume (diag\sleep-repost.ps1)
+        │        └─ bare sleep is a no-op while the node reads Status=OK — use -ForceOffBus (elevated),
+        │           the confirmed in-place fix (2027-01-01); still down after that → cold power cycle
         ├─ "No devices were found" + PnP node up ..... NOT automatically power-gated: a card that fell off the
         │                                               bus keeps its node (link lost, 2027-01-01). Cross-check with
         │                                               `nvidia-smi -L`, monitors still mapped to the card, >1 min

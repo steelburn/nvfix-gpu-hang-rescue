@@ -20,8 +20,16 @@
 
     2027-01-01: S3 only re-posts a card that is OFF the bus when the sleep starts. With the node
     still present (Status=OK, CM_PROB_NONE) while nvidia-smi says 'GPU is lost', the wake path does
-    D3 -> D0 and nothing else - LastArrivalDate never moves and the card stays lost. Get the node to
-    CM_PROB_PHANTOM first, or go straight to a cold power cycle (PSU off / AC unplugged).
+    D3 -> D0 and nothing else - the card stays lost (measured twice that morning: 10:46 and 10:49).
+    Strip the node first, then sleep.
+
+    2027-01-01 10:58, -ForceOffBus, THIS BOX: CONFIRMED in-place recovery, no reboot. Node removed
+    (nvidia-smi exit=9, RTX row gone from the Display class) -> S3 10:58:49, wake 11:01:32 ->
+    nvidia-smi answered at the first 5 s poll -> link retrained gen5 x8 of a x16-capable slot,
+    39.6 C / 11.5 W, both panels back on the card. Log:
+    diag\hang-captures\sleep-repost-2027-01-01_105821.txt
+    What the wake does NOT restore: your refresh rate (the primary came back 3840x2160 @30Hz) and,
+    apparently, the full link width. A cold power cycle has still never been needed on this machine.
 #>
 param([switch]$NoSleep, [switch]$ForceOffBus)
 
@@ -39,9 +47,14 @@ function Say {
 }
 
 # 2027-01-01: the question that decides everything is whether the resume re-enumerated the card.
-# LastArrivalDate only moves if Windows really took the node off the bus and put it back.
+# LastArrivalDate is the only cheap signal for that - and until 11:05 it was read off the WRONG
+# devnode: the first VEN_10DE match on this box is 'MEDIA | NVIDIA High Definition Audio', whose
+# stamp rightly stayed at 12/31 18:45:07 (pnputil /remove-device takes only the display devnode,
+# so the audio function never left). The GPU's own stamp reads 01/01 10:59:04 - landed during S3
+# ENTRY, 2.5 min before the 11:01:32 wake. Filter to Class=Display, and treat the date as
+# corroboration: the verdict below keys off nvidia-smi and node presence.
 function ArrivalOf {
-    $d = Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -match 'VEN_10DE' } | Select-Object -First 1
+    $d = Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -match 'VEN_10DE' } | Select-Object -First 1
     if (-not $d) { return $null }
     (Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName 'DEVPKEY_Device_LastArrivalDate' -ErrorAction SilentlyContinue).Data
 }
@@ -95,6 +108,13 @@ if ($ForceOffBus) {
     Probe 'after off-bus, before sleep'
 }
 
+# Measured 01/01: the resume can only re-enumerate a node that is OFF the bus when the sleep starts.
+#   off the bus -> re-enumerate + retrain the link -> re-post (10:58 with -ForceOffBus: recovered)
+#   Status=OK   -> D3 -> D0 only, nothing to enumerate -> no-op (10:46 and 10:49, both measured)
+$offBusAtSleep = -not (Get-PnpDevice -ErrorAction SilentlyContinue |
+    Where-Object { $_.InstanceId -match 'VEN_10DE' -and $_.Class -eq 'Display' } | Select-Object -First 1)
+Say ("  node off the bus at sleep start: {0}" -f $offBusAtSleep)
+
 function ResumeCount {
     @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; ProviderName = 'Microsoft-Windows-Kernel-Power'; Id = 107 } -MaxEvents 20 -ErrorAction SilentlyContinue).Count
 }
@@ -137,14 +157,22 @@ Say ''
 Say 'RESULT'
 if ($LASTEXITCODE -eq 0) {
     Say '  RECOVERED by the S3 re-post - no reboot needed.'
+    Say '  verify the link actually retrained:'
+    Say '    nvidia-smi --query-gpu=pcie.link.gen.current,pcie.link.width.current --format=csv'
+    Say '  01/01 came back gen5 x8 of a x16-capable slot (x8 before the hang is unmeasured).'
+    Say '  the resume restores the display PATH, not your refresh rate: 01/01 came back 3840x2160 @30Hz.'
 } else {
     Say ("  NOT recovered :: {0}" -f ($final -replace '\s+', ' ').Trim())
-    if ($arrivalBefore -and $arrivalAfter -and ($arrivalBefore -eq $arrivalAfter)) {
-        Say ("  the resume did NOT re-enumerate the card (LastArrivalDate still {0})." -f $arrivalAfter)
+    if ($offBusAtSleep) {
+        Say '  the node was off the bus when the sleep started, so the resume did try to re-enumerate it.'
+        Say '  A failure here means the link did not retrain - this rung is exhausted.'
+    } elseif ($arrivalBefore -and $arrivalAfter -and ($arrivalBefore -eq $arrivalAfter)) {
+        Say ("  LastArrivalDate unchanged ({0}) - consistent with NO re-enumeration:" -f $arrivalAfter)
         Say '  Windows still had the node, so the wake only did D3 -> D0: no link training happened.'
-        Say '  next: force the node off the bus (restart/remove the device, elevated) until it is'
-        Say '        CM_PROB_PHANTOM, then run this script again - that is the state 12/31 recovered from.'
+        Say '  (the stamp lands at S3 entry and can read stale - corroboration, not proof)'
+        Say '  next: re-run with -ForceOffBus (elevated) to put the node off the bus first - that is'
+        Say '        the state that recovered 01/01 10:58 after the bare sleep did nothing.'
     }
-    Say '  a power cycle is now required: Shut down, then cold-boot (or reboot).'
+    Say '  if the forced off-bus attempt also fails: cold power cycle - shut down, PSU off / AC unplugged 30 s.'
 }
 Say ("log: {0}" -f $log)
