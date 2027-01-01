@@ -1,6 +1,6 @@
 [package]
 name = "nvfix-tray"
-version = "0.1.0"
+version = "1.2.0"
 edition = "2021"
 description = "NVFix: GPU reset tray icon + rescue panel for the hanging RTX card"
 publish = false
