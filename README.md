@@ -182,6 +182,10 @@ cargo build --release        # → target\release\nvfix-tray.exe
 powershell -ExecutionPolicy Bypass -File ..\..\diag\rust-build.ps1   # build + deploy to bin\ + selftest
 ```
 
+When releasing: bump `version` in `rust\nvfix-tray\Cargo.toml` **in the same commit as the tag** —
+`--version` and `--selftest` read it, so a binary that still says `0.1.0` cannot be tied to its tag. Then
+`diag\release-check.ps1 -Release` proves tag == `Cargo.toml` == `bin\` exe == published asset digest.
+
 Single process, `#![windows_subsystem = "windows"]`, per-monitor-v2 DPI via an embedded manifest,
 `opt-level = "s"` + LTO → ~355 KB, ~20 MB resident, ~0.4 % of one core idle.
 

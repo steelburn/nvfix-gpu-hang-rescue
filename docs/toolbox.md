@@ -22,7 +22,7 @@ Run `on-hang-capture.ps1` **during** a hang, `posthang-sweep.ps1` after it.
 | Script | Answers |
 |---|---|
 | `on-hang-capture.ps1` | run **while hung**: `nvidia-smi` (with a timeout — the timeout is the finding), device problem code, dwm/explorer responsiveness, `powercfg /requests`, dxgkrnl/nvlddmkm events, and copies the one-shot `LiveKernelReports` dump before WER deletes it |
-| `sleep-repost.ps1` | S3 sleep → resume, waiting for a **new** `Kernel-Power 107` resume event (≤300 s) then polling `nvidia-smi` 24×5 s. **The fix for a link-lost card** |
+| `sleep-repost.ps1` | `-ForceOffBus`: strip the PnP node first, then S3 sleep → resume, waiting for a **new** `Kernel-Power 107` resume event (≤300 s) then polling `nvidia-smi` 24×5 s. **The fix for a link-lost card** — a bare sleep is a measured no-op while the node still reads `Status=OK` |
 | `recover-after-loss.ps1` | recovery after link loss (`CM_PROB_PHANTOM`, root-port restart) |
 | `posthang-sweep.ps1` | unfiltered System + Application window around the hang — how the Kernel-Boot / Power-Troubleshooter evidence was found |
 | `display-map.ps1` | which **adapter drives which monitor**, EDID-verified, DPI-aware — pick your rescue display with this |
@@ -41,6 +41,7 @@ Run `on-hang-capture.ps1` **during** a hang, `posthang-sweep.ps1` after it.
 | Script | Checks |
 |---|---|
 | `rust-panel-probe.ps1` | panel window geometry, topmost, which monitor `MonitorFromWindow` names |
+| `release-check.ps1` | the release version chain: `Cargo.toml` version == HEAD/latest tag == `bin\nvfix-tray.exe --version` == `target\release` hash, and with `-Release` the published GitHub asset digest |
 | `rust-window-list.ps1` | enumerate windows / panel visibility (used to confirm the panel is on the iGPU display) |
 | `rust-click-reset.ps1` | real `BM_CLICK` on the shipped exe → verify the reset actually happened + VRAM released |
 | `check-panel-paint.ps1` | glass paint: corner arc distinct colours (antialiasing), gradient, sheen, ink, accent |
