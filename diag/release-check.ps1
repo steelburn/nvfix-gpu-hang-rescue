@@ -2,6 +2,7 @@
 # all report the same version. Written after v1.2.0 nearly shipped with Cargo.toml still at 0.1.0 -
 # every release before it self-identified as `nvfix-tray 0.1.0` in --version / --selftest, so a hang
 # report could not tell you which build produced it. Read-only: runs the exe with --version only.
+# An untagged HEAD is fine (docs commits follow a release); a *tagged* HEAD must agree with Cargo.toml.
 param([switch]$Release)
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -37,7 +38,7 @@ try {
     $relHash = if (Test-Path -LiteralPath $rel) { (Get-FileHash -LiteralPath $rel -Algorithm SHA256).Hash } else { '' }
 
     Row 'Cargo.toml version' $toml ($toml -match '^\d+\.\d+\.\d+$')
-    Row 'HEAD tag' $(if ($headTag) { $headTag } else { '(untagged)' }) ($headTag -eq "v$toml")
+    Row 'HEAD tag' $(if ($headTag) { $headTag } else { '(untagged)' }) ($headTag -eq '' -or $headTag -eq "v$toml")
     Row 'latest tag' "v$lastTag" ($lastTag -eq $toml)
     Row 'bin exe --version' $binVer ($binVer -eq $toml)
     Row 'target\release == bin' $(if ($relHash) { $relHash.Substring(0, 12) } else { '(missing)' }) ($relHash -and $relHash -eq $binHash)
