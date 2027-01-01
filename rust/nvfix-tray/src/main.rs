@@ -154,6 +154,10 @@ fn preview(path: &str, amber: bool) -> i32 {
         child(bx, by, bw, bh, &|hdc, cw, ch| {
             ui::render_button(hdc, cw, ch, 1.0, "Restart GPU", false, false, true, false)
         });
+        let by2 = ui::BTN2_Y as i32;
+        child(bx, by2, bw, bh, &|hdc, cw, ch| {
+            ui::render_button(hdc, cw, ch, 1.0, "Force off bus + sleep", false, false, true, false)
+        });
         child(w - 32, 13, 22, 22, &|hdc, cw, ch| {
             ui::render_close(hdc, cw, ch, 1.0, false, false)
         });
@@ -281,6 +285,10 @@ fn selftest() -> i32 {
         reg::autostart_command().unwrap_or_else(|| "(not set)".to_string())
     ));
     p(format!("reset task NVFix-RestartGPU: {}", gpu::task_state()));
+    p(format!(
+        "sleep task NVFix-SleepRepost: {}",
+        gpu::sleep_task_state()
+    ));
 
     p("monitors:".to_string());
     let mons = mon::list();

@@ -20,6 +20,13 @@ nvfix-tray.exe
                                                  ├── pnputil /restart-device
                                                  ├── disable/enable device   (fallback)
                                                  └── restart NVDisplay.ContainerLocalSystem
+
+panel → "Force off bus + sleep" ──> schtasks /run /tn NVFix-SleepRepost
+                                          (SYSTEM, RunLevel Highest — no UAC)
+                                          └──> powershell diag\sleep-repost.ps1 -ForceOffBus
+                                                   ├── pnputil /remove-device (the 10DE node)
+                                                   ├── confirm it is off the bus
+                                                   └── S3 → wake → verify (fresh capture)
 ```
 
 Both the tray icon and the panel are served by the **same** process. There is no second autostart entry.
@@ -86,8 +93,9 @@ This is not convenience: **the UAC secure desktop is rendered by the GPU that is
 The task runs `fix\restart-gpu.ps1`, which:
 
 1. **Classifies first.** `PHANTOM` / `GPU is lost` → skip the ladder, exit **3**, point at
-   `diag\sleep-repost.ps1`. (`pnputil` reports *"Device restarted successfully"* while the device
-   de-enumerates; after the restart it requires the device to still be enumerated before calling it a win.)
+   `diag\sleep-repost.ps1 -ForceOffBus`. (`pnputil` reports *"Device restarted successfully"* while the
+   device de-enumerates; after the restart it requires the device to still be enumerated before calling it
+   a win.)
 2. `pnputil /restart-device` — enough on a healthy card; observed to complete the reset in ~6 s.
 3. Fallback: `Disable-PnpDevice` / `Enable-PnpDevice`.
 4. Fallback: restart `NVDisplay.ContainerLocalSystem`.
@@ -98,6 +106,24 @@ The task runs `fix\restart-gpu.ps1`, which:
 "reset took 6 s" instead of a false 0 s success.
 
 `-Match` defaults to `VEN_10DE`; `VEN_1002` (AMD) and `VEN_8086` (Intel) work for the vendor-neutral parts.
+
+## The second rung: force off bus + sleep
+
+Rung 2 is the panel's **Force off bus + sleep** button (id 103), and it exists because the reset path
+exits 3 precisely when the card is off the bus. It fires `NVFix-SleepRepost`, a second SYSTEM task with the
+same no-UAC shape as the reset task, which runs `diag\sleep-repost.ps1 -ForceOffBus`.
+
+Why the two steps and not just a sleep: measured 2027-01-01, a bare S3 is a **no-op** while the devnode
+still reads `Status=OK` — the resume only re-enumerates a device that was already off the bus. So the
+script removes the 10DE node with `pnputil /remove-device`, confirms it is gone, and only then sleeps.
+
+The button is the one action in the panel that does something real on a healthy card (the displays on the
+RTX go dark and the machine sleeps ~3 min), so it asks first with `MB_DEFBUTTON2`. It reports a result
+only when **both** halves arrive: a fresh `diag\hang-captures\sleep-repost-*.txt` (the script writes it
+after the wake) *and* a probe that answers. `seconds` is wall clock and therefore includes the sleep.
+
+The tray itself never touches PnP: the off-bus + S3 sequence stays in the one script that has been
+field-tested, and needs elevation the tray cannot ask for while the UAC desktop is dark.
 
 ## Guards
 

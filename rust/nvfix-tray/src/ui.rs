@@ -352,6 +352,7 @@ pub const CARD_RADIUS: f32 = 14.0;
 pub const CHIP_Y: f32 = 56.0;
 pub const CHIP_H: f32 = 46.0;
 pub const BTN_Y: f32 = 114.0;
+pub const BTN2_Y: f32 = 158.0;
 pub const BTN_H: f32 = 38.0;
 
 pub struct PanelState<'a> {

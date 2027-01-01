@@ -36,9 +36,9 @@ to read, because nothing crashed. That is what this repo is about.
 
 | Piece | What it does |
 |---|---|
-| **`bin\nvfix-tray.exe`** (Rust, Win32, ~346 KB, no runtime deps) | Tray icon + a **glass rescue panel placed on the display that is NOT driven by the wedged GPU**, with a live status chip and one **Restart GPU** button |
+| **`bin\nvfix-tray.exe`** (Rust, Win32, ~355 KB, no runtime deps) | Tray icon + a **glass rescue panel placed on the display that is NOT driven by the wedged GPU**, with a live status chip and two buttons: **Restart GPU** and **Force off bus + sleep** |
 | `fix\restart-gpu.ps1` | The reset ladder: `pnputil /restart-device` → disable/enable → restart the display service → verify. **Classifies the failure first** and refuses to run the wrong step |
-| `fix\install-rescue-shortcut.ps1` | Registers **`NVFix-RestartGPU`** as a SYSTEM scheduled task + a desktop shortcut on **`Ctrl+Alt+Shift+G`** — so recovery needs **no UAC prompt** (the secure desktop would render on the dead screen) |
+| `fix\install-rescue-shortcut.ps1` | Registers **`NVFix-RestartGPU`** (and **`NVFix-SleepRepost`**, the task behind the panel's second button) as SYSTEM scheduled tasks + a desktop shortcut on **`Ctrl+Alt+Shift+G`** — so recovery needs **no UAC prompt** (the secure desktop would render on the dead screen) |
 | `fix\apply-safe-fixes.ps1` | Phase 0: PCIe **ASPM → Off** and **Fast Startup → off**. Reversible (`-Revert`) |
 | `diag\*.ps1` | Capture, classification and verification probes (see [docs/toolbox.md](docs/toolbox.md)) |
 
@@ -47,8 +47,8 @@ second GPU, USB adapter). Then a hang on the NVIDIA card no longer takes your sc
 
 ![The NVFix rescue panel](docs/panel-preview.png)
 
-*The rescue panel — a 340×176 always-on-top card with the status chip and one button. Rendered off-screen by
-`nvfix-tray.exe --preview`; the live window composites over Windows accent acrylic.*
+*The rescue panel — a 340×224 always-on-top card with the status chip and the two recovery buttons.
+Rendered off-screen by `nvfix-tray.exe --preview`; the live window composites over Windows accent acrylic.*
 
 The panel runs the `nvidia-smi` probe on a worker thread with a timeout, so a wedged card cannot freeze
 the panel itself — **a timeout is itself the diagnosis** (the chip goes red: *NOT RESPONDING*).
@@ -64,7 +64,8 @@ cd nvfix-gpu-hang-rescue
 # 1. Phase 0 — reversible power settings (elevated, once)
 powershell -ExecutionPolicy Bypass -File fix\apply-safe-fixes.ps1
 
-# 2. SYSTEM reset task + Ctrl+Alt+Shift+G hotkey (elevated, once)
+# 2. SYSTEM tasks (NVFix-RestartGPU + NVFix-SleepRepost) and the Ctrl+Alt+Shift+G
+#    hotkey (elevated, once)
 powershell -ExecutionPolicy Bypass -File fix\install-rescue-shortcut.ps1
 
 # 3. Tray icon + rescue panel, starts with Windows (no elevation needed)
@@ -81,7 +82,12 @@ powershell -ExecutionPolicy Bypass -File fix\apply-safe-fixes.ps1 -Revert
 ```
 
 **Then, during a hang:** look at the other display → click **Restart GPU** (or press `Ctrl+Alt+Shift+G`).
-If the panel is dark too, run `diag\sleep-repost.ps1` — sleep → resume recovered a real link-loss hang here.
+If `nvidia-smi` says `GPU is lost`, click **Force off bus + sleep** — same no-UAC path, one rung down the
+ladder: it strips the 10DE node off the bus, puts the machine into S3 and reports the card back after the
+resume (~3 minutes, everything on the card dark in between). The button asks first, because unlike the
+reset it does something real on a healthy card.
+If the panel is dark too, run `diag\sleep-repost.ps1 -ForceOffBus` — that is the same script the button's
+task calls.
 
 ---
 
@@ -94,7 +100,7 @@ while the device silently de-enumerates (`OK` → gone → `CM_PROB_PHANTOM`).
 | Class | Signature | Correct action | Does the ladder work? |
 |---|---|---|---|
 | **Watchdog timeout** | `0x141` / `0x193` / `0x1a8` live dump; `nvidia-smi` may still answer | Panel → **Restart GPU** (`pnputil /restart-device`) | **Yes** |
-| **Link lost** | `nvidia-smi`: `GPU is lost` (9 times out of 9, device still read *`Status=OK`* — PnP lies) | **`diag\sleep-repost.ps1 -ForceOffBus`** (elevated) → strips the PnP node, sleeps, resumes. The wake only re-posts a card that is off the bus **before** the sleep, and while the node still reads `Status=OK` the bare sleep is a measured no-op — **confirmed in place 2027-01-01**: `GPU is lost` → S3 → resume → link retrained gen5 ×8, both panels back, no reboot. That ×8 is the card's healthy width, not a degraded re-train — record a baseline with `diag\on-hang-capture.ps1 -Label baseline` while the card is well. Still down after that → cold power cycle | **No — skip it.** Exit code 3 + a pointer to sleep-repost |
+| **Link lost** | `nvidia-smi`: `GPU is lost` (9 times out of 9, device still read *`Status=OK`* — PnP lies) | Panel → **Force off bus + sleep** (or `diag\sleep-repost.ps1 -ForceOffBus`, elevated): strips the PnP node, sleeps, resumes. The wake only re-posts a card that is off the bus **before** the sleep, and while the node still reads `Status=OK` the bare sleep is a measured no-op — **confirmed in place 2027-01-01**: `GPU is lost` → S3 → resume → link retrained gen5 ×8, both panels back, no reboot. That ×8 is the card's healthy width, not a degraded re-train — record a baseline with `diag\on-hang-capture.ps1 -Label baseline` while the card is well. Still down after that → cold power cycle | **No — skip it.** Exit code 3 + a pointer to sleep-repost |
 | **Power-gated** (Optimus / D3cold) | `nvidia-smi`: `No devices were found`, but the PnP node is **present and started** | Wait, then retry; the guard lets the ladder proceed | Yes |
 
 Decision tree:
@@ -104,16 +110,16 @@ Screen on the NVIDIA card is dead / frozen
         │
         ├─ nvidia-smi answers ........................ reset ladder (panel or hotkey)
         ├─ nvidia-smi times out ...................... reset ladder; timeout = wedged chip
-        ├─ "GPU is lost" ............................. sleep → resume (diag\sleep-repost.ps1)
-        │        └─ bare sleep is a no-op while the node reads Status=OK — use -ForceOffBus (elevated),
-        │           the confirmed in-place fix (2027-01-01); still down after that → cold power cycle
+        ├─ "GPU is lost" ............................. panel: Force off bus + sleep (= diag\sleep-repost.ps1 -ForceOffBus)
+        │        └─ bare sleep is a no-op while the node reads Status=OK — the button's task strips the node
+        │           first, the confirmed in-place fix (2027-01-01); still down after that → cold power cycle
         ├─ "No devices were found" + PnP node up ..... NOT automatically power-gated: a card that fell off the
         │                                               bus keeps its node (link lost, 2027-01-01). Cross-check with
         │                                               `nvidia-smi -L`, monitors still mapped to the card, >1 min
         └─ "No devices were found" + PnP node gone ... link lost: sleep → resume
 ```
 
-If sleep → resume also fails, **only then** power-cycle. Capture first — the evidence is one-shot.
+If **Force off bus + sleep** also fails, **only then** power-cycle. Capture first — the evidence is one-shot.
 
 ---
 
@@ -175,7 +181,7 @@ powershell -ExecutionPolicy Bypass -File ..\..\diag\rust-build.ps1   # build + d
 ```
 
 Single process, `#![windows_subsystem = "windows"]`, per-monitor-v2 DPI via an embedded manifest,
-`opt-level = "s"` + LTO → ~346 KB, ~20 MB resident, ~0.4 % of one core idle.
+`opt-level = "s"` + LTO → ~355 KB, ~20 MB resident, ~0.4 % of one core idle.
 
 ## Compatibility and honest limits
 

@@ -15,6 +15,9 @@ use windows::Win32::Foundation::HWND;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const TASK_NAME: &str = "NVFix-RestartGPU";
+/// The stronger rung: strip the node off the bus, then S3 -> resume. Registered by
+/// fix\install-rescue-shortcut.ps1 with the same SYSTEM / no-UAC shape as TASK_NAME.
+const SLEEP_TASK: &str = "NVFix-SleepRepost";
 
 /// What nvidia-smi's silence actually means.
 ///
@@ -205,7 +208,7 @@ fn classify_failure(code: i32, out: &str) -> Status {
             ok: false,
             kind: Kind::LinkLost,
             line1: "GPU lost (PCIe link down)".to_string(),
-            line2: format!("nvidia-smi exit {code}: adapter unreachable, sleep/resume re-posts it"),
+            line2: format!("nvidia-smi exit {code}: adapter unreachable - Force off bus + sleep"),
         };
     }
     if low.contains("no devices were found") || low.contains("unable to determine the device handle") {
@@ -245,9 +248,8 @@ fn classify_failure(code: i32, out: &str) -> Status {
     }
 }
 
-/// State of the SYSTEM task: "Ready" / "Running" / "Missing".
-pub fn task_state() -> String {
-    match run_timeout("schtasks", &["/query", "/tn", TASK_NAME, "/fo", "list"], 8) {
+fn task_state_of(name: &str) -> String {
+    match run_timeout("schtasks", &["/query", "/tn", name, "/fo", "list"], 8) {
         None => "Missing (query timed out)".to_string(),
         Some((code, out)) => {
             if code != 0 {
@@ -264,9 +266,30 @@ pub fn task_state() -> String {
     }
 }
 
+/// State of the reset task: "Ready" / "Running" / "Missing".
+pub fn task_state() -> String {
+    task_state_of(TASK_NAME)
+}
+
+/// State of the off-bus + sleep task. "Missing" means the installer was never run, and
+/// the panel button can only point at fix\install-rescue-shortcut.ps1.
+pub fn sleep_task_state() -> String {
+    task_state_of(SLEEP_TASK)
+}
+
 /// Fire the SYSTEM task. No elevation prompt, no console window.
 pub fn trigger_reset() -> Result<String, String> {
     match run_timeout("schtasks", &["/run", "/tn", TASK_NAME], 10) {
+        None => Err("schtasks /run timed out".to_string()),
+        Some((0, out)) => Ok(out.trim().to_string()),
+        Some((code, out)) => Err(format!("schtasks exited {code}: {}", out.trim())),
+    }
+}
+
+/// Fire the off-bus + sleep task. Same no-UAC path as `trigger_reset`; the machine sleeps
+/// seconds later, so the caller must already have said its piece to the user.
+pub fn trigger_sleep_repost() -> Result<String, String> {
+    match run_timeout("schtasks", &["/run", "/tn", SLEEP_TASK], 10) {
         None => Err("schtasks /run timed out".to_string()),
         Some((0, out)) => Ok(out.trim().to_string()),
         Some((code, out)) => Err(format!("schtasks exited {code}: {}", out.trim())),
@@ -312,6 +335,83 @@ pub fn reset_and_verify(max_wait_secs: u64) -> ResetOutcome {
     }
     ResetOutcome {
         ok: task_finished && last.ok,
+        seconds: t0.elapsed().as_secs(),
+        detail,
+        status: last,
+    }
+}
+
+/// Newest post-wake capture the script has written: `diag\hang-captures\sleep-repost-*.txt`.
+///
+/// A new one is the "the task got as far as the wake" signal. Probing before it appears
+/// measures the pre-sleep card, which is the node the script is about to remove.
+fn newest_sleep_capture() -> Option<String> {
+    let dir = crate::app::root().join("diag").join("hang-captures");
+    let mut best: Option<(std::time::SystemTime, String)> = None;
+    for e in std::fs::read_dir(&dir).ok()?.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !name.starts_with("sleep-repost") || !name.ends_with(".txt") {
+            continue;
+        }
+        let Some(t) = e.metadata().ok().and_then(|m| m.modified().ok()) else {
+            continue;
+        };
+        if best.as_ref().map(|(bt, _)| t > *bt).unwrap_or(true) {
+            best = Some((t, name));
+        }
+    }
+    best.map(|(_, n)| n)
+}
+
+/// Fire off-bus + S3 and wait for the card to answer after the resume.
+///
+/// `seconds` is wall clock, so it includes the sleep itself: the 2027-01-01 recovery read
+/// 2 m 43 s of S3. `detail` is filled only when something needs saying.
+pub fn sleep_repost_and_verify(max_wait_secs: u64) -> ResetOutcome {
+    let t0 = Instant::now();
+    let before = newest_sleep_capture();
+    let mut detail = String::new();
+
+    if let Err(e) = trigger_sleep_repost() {
+        if sleep_task_state() == "Missing" {
+            detail = format!("{e} - run fix\\install-rescue-shortcut.ps1 elevated");
+        } else {
+            detail = e;
+        }
+        return ResetOutcome {
+            ok: false,
+            seconds: 0,
+            detail,
+            status: probe(4),
+        };
+    }
+
+    let mut woke = false;
+    let mut last = probe(4);
+    loop {
+        if !woke {
+            let now = newest_sleep_capture();
+            woke = now.is_some() && now != before;
+        }
+        if woke {
+            last = probe(4);
+            if last.ok {
+                break;
+            }
+        }
+        if t0.elapsed().as_secs() >= max_wait_secs {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(1500));
+    }
+
+    if !woke {
+        detail = format!(
+            "no sleep-repost capture after {max_wait_secs} s - see diag\\hang-captures"
+        );
+    }
+    ResetOutcome {
+        ok: woke && last.ok,
         seconds: t0.elapsed().as_secs(),
         detail,
         status: last,

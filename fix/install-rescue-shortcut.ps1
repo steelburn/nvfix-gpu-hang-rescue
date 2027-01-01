@@ -42,6 +42,9 @@ $shortcut = Join-Path $desktop $ShortcutName
 $logDir   = Join-Path $env:ProgramData 'nvfix'
 $logPath  = Join-Path $logDir 'restart-gpu.log'
 
+# The second task: the stronger rung the tray's "Force off bus + sleep" button fires.
+$sleepTask = 'NVFix-SleepRepost'
+
 function Remove-Shortcut {
     if (Test-Path -LiteralPath $shortcut) { Remove-Item -LiteralPath $shortcut -Force; "removed shortcut: $shortcut" }
     else { "shortcut not present: $shortcut" }
@@ -51,6 +54,8 @@ function Remove-Shortcut {
 if ($Uninstall) {
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     "removed task: $TaskName"
+    Unregister-ScheduledTask -TaskName $sleepTask -Confirm:$false -ErrorAction SilentlyContinue
+    "removed task: $sleepTask"
     Remove-Shortcut
     exit 0
 }
@@ -78,11 +83,37 @@ Register-ScheduledTask -TaskName $TaskName -Action $action -Principal $principal
     -Force | Out-Null
 "registered task: $TaskName"
 
-# Relax the task DACL so a non-elevated user can start it (needed: UAC may not render while the GPU is hung).
+# ------------------------------------------------- the stronger rung, same no-UAC path
+# 2027-01-01: a bare sleep only re-posts a card that is already OFF the bus, so this task
+# runs the script with -ForceOffBus: pnputil /remove-device on the 10DE node, confirm it
+# is gone, then S3 -> resume. Started by the tray's "Force off bus + sleep" button.
+$sleepScript = Join-Path $PSScriptRoot '..\diag\sleep-repost.ps1'
+if (-not (Test-Path -LiteralPath $sleepScript)) { Write-Error "not found: $sleepScript"; exit 1 }
+
+$sleepArgLine = @(
+    '-NoProfile'
+    '-ExecutionPolicy Bypass'
+    "-File `"$sleepScript`""
+    '-ForceOffBus'
+) -join ' '
+
+$sleepAction   = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $sleepArgLine
+$sleepSettings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+                 -ExecutionTimeLimit (New-TimeSpan -Minutes 15) -MultipleInstances IgnoreNew `
+                 -Hidden -StartWhenAvailable
+Register-ScheduledTask -TaskName $sleepTask -Action $sleepAction -Principal $principal -Settings $sleepSettings `
+    -Description 'Take the NVIDIA node off the bus, then S3 -> resume (no reboot). Companion to GPU-HANG-INVESTIGATION.md.' `
+    -Force | Out-Null
+"registered task: $sleepTask"
+
+# Relax the task DACLs so a non-elevated user can start them (needed: UAC may not render while the GPU is hung).
+# NB: the loop variable must NOT be $taskName - PowerShell variables are case-insensitive, so
+# it would overwrite $TaskName and the shortcut built below would fire the sleep task.
+foreach ($tName in @($TaskName, $sleepTask)) {
 try {
     $sched = New-Object -ComObject Schedule.Service
     $sched.Connect()
-    $task = $sched.GetFolder('\').GetTask($TaskName)
+    $task = $sched.GetFolder('\').GetTask($tName)
     $sddl = $task.GetSecurityDescriptor(0x7)
     if ($sddl -notmatch ';;;BU\)') {
         $new = $sddl -replace '^(O:[^G]*G:[^D]*D:)', '$1(A;;FA;;;BU)'
@@ -92,7 +123,8 @@ try {
         'DACL: already granted'
     }
 } catch {
-    Write-Warning "could not relax the task DACL ($($_.Exception.Message)). If the shortcut says 'Access is denied', start it from an elevated prompt."
+    Write-Warning "could not relax the DACL of $tName ($($_.Exception.Message)). If the shortcut or the tray button says 'Access is denied', start it from an elevated prompt."
+}
 }
 
 # ------------------------------------------------------------------ shortcut

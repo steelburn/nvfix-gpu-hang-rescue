@@ -9,7 +9,7 @@
 #                           of plain desktop around it. Proves the glass.
 #
 # Layout constants are mirrored from rust/nvfix-tray/src/ui.rs:
-#   PAD 20, CARD_RADIUS 14, CHIP_Y 56 / CHIP_H 46, BTN_Y 114 / BTN_H 38, panel 340x176
+#   PAD 20, CARD_RADIUS 14, CHIP_Y 56 / CHIP_H 46, BTN_Y 114 / BTN2_Y 158 / BTN_H 38, panel 340x224
 # so the sample column x=8 is on the card but clear of the status chip (x>=20) and the button.
 #
 # Checks:

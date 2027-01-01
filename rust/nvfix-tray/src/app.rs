@@ -27,6 +27,7 @@ pub const WM_APP_SHOW: u32 = WM_APP + 4;
 
 const BTN_RESET: i32 = 101;
 const BTN_CLOSE: i32 = 102;
+const BTN_SLEEP: i32 = 103;
 const TIMER_PROBE: usize = 1;
 
 static CLS: OnceLock<Vec<u16>> = OnceLock::new();
@@ -45,6 +46,8 @@ pub struct Shared {
     pub line2: String,
     pub probing: bool,
     pub resetting: bool,
+    /// The off-bus + sleep action is in flight - the same exclusive window as a reset.
+    pub sleeping: bool,
     pub busy: Option<String>,
     pub rescue_monitor: String,
     pub panel_shown: bool,
@@ -60,6 +63,7 @@ pub static SHARED: Mutex<Shared> = Mutex::new(Shared {
     line2: String::new(),
     probing: false,
     resetting: false,
+    sleeping: false,
     busy: None,
     rescue_monitor: String::new(),
     panel_shown: false,
@@ -88,7 +92,7 @@ fn px(logical: i32, dpi: u32) -> i32 {
 
 /// Logical panel size.
 pub const W: i32 = 340;
-pub const H: i32 = 176;
+pub const H: i32 = 224;
 
 unsafe fn layout(hwnd: HWND) {
     let mons = mon::list();
@@ -121,7 +125,11 @@ unsafe fn layout(hwnd: HWND) {
     }
 
     if let Ok(btn) = GetDlgItem(hwnd, BTN_RESET) {
-        let _ = MoveWindow(btn, px(20, dpi), px(114, dpi), w - px(40, dpi), px(38, dpi), true);
+        let _ = MoveWindow(btn, px(20, dpi), px(ui::BTN_Y as i32, dpi), w - px(40, dpi), px(ui::BTN_H as i32, dpi), true);
+    }
+    // rung 2 sits one row lower: the panel is 48 px taller for it
+    if let Ok(btn) = GetDlgItem(hwnd, BTN_SLEEP) {
+        let _ = MoveWindow(btn, px(20, dpi), px(ui::BTN2_Y as i32, dpi), w - px(40, dpi), px(ui::BTN_H as i32, dpi), true);
     }
     if let Ok(btn) = GetDlgItem(hwnd, BTN_CLOSE) {
         let _ = MoveWindow(btn, w - px(32, dpi), px(13, dpi), px(22, dpi), px(22, dpi), true);
@@ -265,7 +273,7 @@ fn spawn_probe(hwnd: HWND) {
 fn spawn_reset(hwnd: HWND) {
     {
         let mut s = SHARED.lock().unwrap();
-        if s.resetting {
+        if s.resetting || s.sleeping {
             return;
         }
         s.resetting = true;
@@ -285,11 +293,81 @@ fn spawn_reset(hwnd: HWND) {
             s.busy = Some(if out.ok {
                 format!("GPU restarted in {} s", out.seconds)
             } else {
-                format!("Reset FAILED after {} s - try Sleep/resume", out.seconds)
+                format!("Reset FAILED after {} s - try Force off bus + sleep", out.seconds)
             });
         }
         util::log(&format!(
             "reset done ok={} {}s detail={} status={}",
+            out.ok, out.seconds, out.detail, out.status.line2
+        ));
+        unsafe {
+            let _ = PostMessageW(HWND(raw as *mut core::ffi::c_void), WM_APP_RESET, WPARAM(0), LPARAM(0));
+        }
+    });
+}
+
+/// Rung 2 of the recovery ladder: take the 10DE node off the bus, then S3 -> resume.
+///
+/// Unlike the reset this is not a no-op when it is wrong - the displays on the card go dark
+/// and the whole machine sleeps for ~3 minutes - so it asks first. The work itself is the
+/// SYSTEM task NVFix-SleepRepost (`diag\sleep-repost.ps1 -ForceOffBus`), because the PnP
+/// removal it starts with needs elevation and UAC cannot render on a wedged desktop.
+fn spawn_sleep_repost(hwnd: HWND) {
+    {
+        let s = SHARED.lock().unwrap();
+        if s.sleeping || s.resetting {
+            return;
+        }
+    }
+
+    let ask = util::wide(
+        "Take the NVIDIA node off the bus and sleep (S3)?\n\n\
+         The machine sleeps for about 3 minutes and everything on the RTX goes dark until \
+         the resume re-enumerates the card. Use this when Restart GPU left the card \
+         \"GPU is lost\" or off the bus (CM_PROB_PHANTOM).\n\n\
+         Continue?",
+    );
+    let answer = unsafe {
+        MessageBoxW(
+            hwnd,
+            PCWSTR(ask.as_ptr()),
+            w!("NVFix - force off bus + sleep"),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+        )
+    };
+    if answer != IDYES {
+        util::log("sleep-repost cancelled at the confirm");
+        return;
+    }
+
+    {
+        let mut s = SHARED.lock().unwrap();
+        s.sleeping = true;
+        s.busy = Some("Off the bus, sleeping to re-post...".to_string());
+    }
+    util::log("sleep-repost requested from UI");
+    let raw = hwnd.0 as isize;
+    std::thread::spawn(move || {
+        // 300 s: the 2027-01-01 recovery spent 163 s in S3 alone. The thread simply stops
+        // running while the machine is asleep; the clock keeps counting, which is honest.
+        let out = gpu::sleep_repost_and_verify(300);
+        {
+            let mut s = SHARED.lock().unwrap();
+            s.sleeping = false;
+            s.ok = out.status.ok;
+            s.kind = out.status.kind;
+            s.line1 = out.status.line1.clone();
+            s.line2 = out.status.line2.clone();
+            s.busy = Some(if out.ok {
+                format!("Card re-posted in {} s", out.seconds)
+            } else if out.detail.is_empty() {
+                format!("Still down after {} s - cold power cycle", out.seconds)
+            } else {
+                out.detail.chars().take(52).collect::<String>()
+            });
+        }
+        util::log(&format!(
+            "sleep-repost done ok={} {}s detail={} status={}",
             out.ok, out.seconds, out.detail, out.status.line2
         ));
         unsafe {
@@ -435,7 +513,7 @@ unsafe fn paint(hwnd: HWND) {
         (
             sh.ok,
             sh.kind == gpu::Kind::PowerGated,
-            sh.resetting || sh.probing || sh.busy.is_some(),
+            sh.resetting || sh.sleeping || sh.probing || sh.busy.is_some(),
             sh.line1.clone(),
             sh.line2.clone(),
         )
@@ -576,6 +654,7 @@ unsafe fn clip_round(hwnd: HWND) {
 
 static HOVER_RESET: AtomicBool = AtomicBool::new(false);
 static HOVER_CLOSE: AtomicBool = AtomicBool::new(false);
+static HOVER_SLEEP: AtomicBool = AtomicBool::new(false);
 
 unsafe extern "system" fn hover_proc(
     hwnd: HWND,
@@ -585,7 +664,11 @@ unsafe extern "system" fn hover_proc(
     id: usize,
     _data: usize,
 ) -> LRESULT {
-    let flag = if id == 1 { &HOVER_RESET } else { &HOVER_CLOSE };
+    let flag = match id {
+        1 => &HOVER_RESET,
+        3 => &HOVER_SLEEP,
+        _ => &HOVER_CLOSE,
+    };
     match msg {
         WM_MOUSEMOVE => {
             if !flag.load(Ordering::Relaxed) {
@@ -620,7 +703,7 @@ unsafe fn draw_item(lparam: LPARAM) -> LRESULT {
     let s = dpi as f32 / 96.0;
     let r = dis.rcItem;
     let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
-    if dis.CtlID == BTN_RESET as u32 {
+    if dis.CtlID == BTN_RESET as u32 || dis.CtlID == BTN_SLEEP as u32 {
         let pressed = (dis.itemState.0 & ODS_SELECTED.0) != 0;
         let enabled = (dis.itemState.0 & ODS_DISABLED.0) == 0;
         let mut buf = [0u16; 64];
@@ -632,7 +715,7 @@ unsafe fn draw_item(lparam: LPARAM) -> LRESULT {
             h,
             s,
             &label,
-            HOVER_RESET.load(Ordering::Relaxed),
+            if dis.CtlID == BTN_SLEEP as u32 { &HOVER_SLEEP } else { &HOVER_RESET }.load(Ordering::Relaxed),
             pressed,
             enabled,
             true,
@@ -674,11 +757,13 @@ pub unsafe extern "system" fn wndproc(
                 .unwrap_or_default()
             };
             let reset = mkbtn(w!("Restart GPU"), BTN_RESET, WINDOW_STYLE(BS_OWNERDRAW as u32));
+            let sleep = mkbtn(w!("Force off bus + sleep"), BTN_SLEEP, WINDOW_STYLE(BS_OWNERDRAW as u32));
             let close = mkbtn(w!("X"), BTN_CLOSE, WINDOW_STYLE(BS_OWNERDRAW as u32));
 
             F_BTN.with(|c| {
                 if let Some(f) = c.get() {
                     let _ = SendMessageW(reset, WM_SETFONT, WPARAM(f.0 as usize), LPARAM(1));
+                    let _ = SendMessageW(sleep, WM_SETFONT, WPARAM(f.0 as usize), LPARAM(1));
                     let _ = SendMessageW(close, WM_SETFONT, WPARAM(f.0 as usize), LPARAM(1));
                 }
             });
@@ -686,6 +771,7 @@ pub unsafe extern "system" fn wndproc(
             apply_glass(hwnd);
             hook_hover(reset, 1);
             hook_hover(close, 2);
+            hook_hover(sleep, 3);
             layout(hwnd);
             let _ = SetTimer(hwnd, TIMER_PROBE, 5000, None);
             let added = tray::add_icon(hwnd, want_icon());
@@ -739,7 +825,9 @@ pub unsafe extern "system" fn wndproc(
         WM_COMMAND => {
             let id = (wparam.0 & 0xFFFF) as i32;
             let code = ((wparam.0 >> 16) & 0xFFFF) as u32;
-            if id == BTN_RESET && code == BN_CLICKED as u32 {
+            if id == BTN_SLEEP && code == BN_CLICKED as u32 {
+                spawn_sleep_repost(hwnd);
+            } else if id == BTN_RESET && code == BN_CLICKED as u32 {
                 spawn_reset(hwnd);
             } else if id == BTN_CLOSE && code == BN_CLICKED as u32 {
                 let _ = ShowWindow(hwnd, SW_HIDE);
