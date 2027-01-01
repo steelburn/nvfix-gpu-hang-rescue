@@ -20,7 +20,9 @@ use windows::Win32::UI::HiDpi::{
     AreDpiAwarenessContextsEqual, GetThreadDpiAwarenessContext,
     SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
-use windows::Win32::UI::WindowsAndMessaging::{DestroyMenu, GetMenuItemCount};
+use windows::Win32::UI::WindowsAndMessaging::{
+    DestroyMenu, GetMenuItemCount, GetMenuStringW, MF_BYPOSITION,
+};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -354,7 +356,17 @@ fn selftest() -> i32 {
     unsafe {
         match tray::build_menu(reg::autostart_enabled(), false, app::panel_guard().0) {
             Ok(menu) => {
-                p(format!("tray menu items: {}", GetMenuItemCount(menu)));
+                let n = GetMenuItemCount(menu);
+                p(format!("tray menu items: {n}"));
+                let mut labels: Vec<String> = Vec::new();
+                for i in 0..n {
+                    let mut buf = [0u16; 128];
+                    let len = GetMenuStringW(menu, i as u32, Some(&mut buf), MF_BYPOSITION);
+                    if len > 0 {
+                        labels.push(String::from_utf16_lossy(&buf[..len as usize]));
+                    }
+                }
+                p(format!("tray menu: {}", labels.join(" | ")));
                 let _ = DestroyMenu(menu);
             }
             Err(e) => p(format!("tray menu: FAILED {e}")),

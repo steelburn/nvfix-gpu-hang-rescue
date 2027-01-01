@@ -426,6 +426,7 @@ unsafe fn show_status_box(hwnd: HWND) {
 pub unsafe fn on_command(hwnd: HWND, id: usize) {
     match id {
         tray::CMD_RESTART => spawn_reset(hwnd),
+        tray::CMD_SLEEP => spawn_sleep_repost(hwnd),
         tray::CMD_STATUS => show_status_box(hwnd),
         tray::CMD_PANEL => {
             let shown = SHARED.lock().unwrap().panel_shown;

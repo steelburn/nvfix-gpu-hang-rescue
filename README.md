@@ -36,7 +36,7 @@ to read, because nothing crashed. That is what this repo is about.
 
 | Piece | What it does |
 |---|---|
-| **`bin\nvfix-tray.exe`** (Rust, Win32, ~355 KB, no runtime deps) | Tray icon + a **glass rescue panel placed on the display that is NOT driven by the wedged GPU**, with a live status chip and two buttons: **Restart GPU** and **Force off bus + sleep** |
+| **`bin\nvfix-tray.exe`** (Rust, Win32, ~355 KB, no runtime deps) | Tray icon + a **glass rescue panel placed on the display that is NOT driven by the wedged GPU**, with a live status chip and two buttons: **Restart GPU** and **Force off bus + sleep**. The tray icon's right-click menu carries the same two recovery commands as its first two items |
 | `fix\restart-gpu.ps1` | The reset ladder: `pnputil /restart-device` → disable/enable → restart the display service → verify. **Classifies the failure first** and refuses to run the wrong step |
 | `fix\install-rescue-shortcut.ps1` | Registers **`NVFix-RestartGPU`** (and **`NVFix-SleepRepost`**, the task behind the panel's second button) as SYSTEM scheduled tasks + a desktop shortcut on **`Ctrl+Alt+Shift+G`** — so recovery needs **no UAC prompt** (the secure desktop would render on the dead screen) |
 | `fix\apply-safe-fixes.ps1` | Phase 0: PCIe **ASPM → Off** and **Fast Startup → off**. Reversible (`-Revert`) |
@@ -49,6 +49,8 @@ second GPU, USB adapter). Then a hang on the NVIDIA card no longer takes your sc
 
 *The rescue panel — a 340×224 always-on-top card with the status chip and the two recovery buttons.
 Rendered off-screen by `nvfix-tray.exe --preview`; the live window composites over Windows accent acrylic.*
+
+The tray icon's right-click menu starts with the same two recovery commands - **Restart GPU now** and **Force off bus + sleep** - so the ladder is reachable with the panel hidden or closed. Both ask the same question the panel does, and the sleep item is the one that takes the node off the bus first.
 
 The panel runs the `nvidia-smi` probe on a worker thread with a timeout, so a wedged card cannot freeze
 the panel itself — **a timeout is itself the diagnosis** (the chip goes red: *NOT RESPONDING*).

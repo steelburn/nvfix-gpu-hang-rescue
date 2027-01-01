@@ -48,6 +48,7 @@ Run `on-hang-capture.ps1` **during** a hang, `posthang-sweep.ps1` after it.
 | `panel-alpha-probe.ps1` | show/hide pixel diff, split by card geometry (is acrylic actually compositing?) |
 | `panel-region-probe.ps1` | window region shape (rounded clip present?) |
 | `tray-visibility-probe.ps1` | UIA walk of every taskbar for the tray icon (Win11 secondary taskbars have **no** notification area — this is how that was established) |
+| `tray-menu-probe.ps1` | the **live** tray menu: posts the icon callback, reads the popup's HMENU (`MN_GETHMENU`), then dismisses with a posted ESC — never a click, so no command can fire |
 
 > On Windows 11 26H2 a secondary taskbar carries Start, Search, app buttons, clock — **but no third-party
 > tray icons**. "Show my taskbar on all displays" therefore cannot put a tray icon on a second monitor;

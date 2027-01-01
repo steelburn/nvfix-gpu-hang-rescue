@@ -17,6 +17,7 @@ pub const CMD_CAPTURES: usize = 5;
 pub const CMD_REPORT: usize = 6;
 pub const CMD_AUTOSTART: usize = 7;
 pub const CMD_EXIT: usize = 8;
+pub const CMD_SLEEP: usize = 9;
 
 /// Tooltip text, per icon state. The amber state says the problem in words as well, so the state
 /// does not rest on reading colour — and it shows up in a UIA dump of the notification area.
@@ -102,6 +103,9 @@ pub fn build_menu(autostart: bool, panel_shown: bool, panel_ok: bool) -> Result<
     unsafe {
         let menu = CreatePopupMenu()?;
         AppendMenuW(menu, MF_STRING, CMD_RESTART, w!("Restart GPU now"))?;
+        // Rung 2, the same action as the panel's second button - it sleeps the machine, so it
+        // sits right under the reset (not buried at the bottom) and asks for confirmation.
+        AppendMenuW(menu, MF_STRING, CMD_SLEEP, w!("Force off bus + sleep"))?;
         AppendMenuW(menu, MF_STRING, CMD_STATUS, w!("Show GPU status"))?;
         let (panel_flags, panel_label) = if panel_ok {
             (
